@@ -180,14 +180,12 @@ def executar_interface():
             resultados = executar_simulacao(config_atual)
             ultimos_resultados = resultados
 
-            # Atualizar os 5 cartões de KPIs
             window["-KPI_VOL-"].update(str(resultados["volume_concluido"]))
             window["-KPI_WQ-"].update(f"{resultados['wq_medio']} min")
             window["-KPI_W-"].update(f"{resultados['w_medio']} min")
             window["-KPI_LQ-"].update(str(resultados["lq_medio"]))
             window["-KPI_RHO-"].update(f"{resultados['rho_medio']}%")
 
-            # Atualizar a tabela com as amostras concluídas
             dados_tabela = [
                 [
                     a["id"], a["tempo_chegada"], a["tempo_inicio"],
