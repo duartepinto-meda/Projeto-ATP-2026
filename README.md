@@ -4,58 +4,131 @@
 - **Instituição:** Universidade do Minho
 - **Autores:** José Duarte de Oliveira Pinto (a110647), Sofia Araújo Meirinhos (a109855)
 
-Aplicação desenvolvida em Python que utiliza **Simulação de Eventos Discretos (DES)** para modelar um turno de trabalho num laboratório de análises clínicas com múltiplos analisadores em paralelo, fila de espera FIFO, interface gráfica interativa e visualização analítica.
+Aplicação desenvolvida em Python que utiliza **Simulação de Eventos Discretos (DES)** para modelar um turno de trabalho num laboratório de análises clínicas com vários analisadores em paralelo, fila de espera FIFO, triagem opcional de amostras urgentes, interface gráfica e gráficos de análise.
 
 ## 1. Estrutura do Projeto
 
 - `main.py` — Ponto de entrada da aplicação.
-- `motor_simulacao.py` — Motor de simulação de eventos discretos (FEL, fila FIFO, cálculo de KPIs).
-- `interface.py` — Interface gráfica em `FreeSimpleGUI` (configuração modal, persistência JSON, cartões de KPIs e tabela de amostras).
-- `graficos.py` — Geração dos 4 gráficos analíticos em `matplotlib`.
-- `cenario_2_maquinas.json` — Exemplo de cenário guardado em JSON (gargalo com 2 máquinas).
-- `requirements.txt` — Lista de dependências necessárias (`FreeSimpleGUI`, `numpy`, `matplotlib`).
+- `motor_simulacao.py` — Motor de simulação (FEL, fila de espera com prioridades, métricas) e validação dos parâmetros.
+- `interface.py` — Interface gráfica em `FreeSimpleGUI` (configuração, cenários em JSON, cartões de KPIs, tabela de amostras e gráficos).
+- `graficos.py` — Criação dos 4 gráficos em `matplotlib`.
+- `cenario_2_maquinas.json` — Exemplo de cenário guardado (gargalo com 2 máquinas).
+- `cenario_urgencias.json` — Exemplo de cenário com 2 máquinas e 20% de amostras urgentes.
+- `requirements.txt` — Dependências (`FreeSimpleGUI`, `numpy`, `matplotlib`).
 
 ## 2. Como Executar
 
-1. Instalar as dependências:
-   pip install -r requirements.txt
+1. Instalar as dependências: `pip install -r requirements.txt`
+2. Executar a aplicação: `python main.py`
 
-2. Executar a aplicação:
-   python main.py
+Na janela é possível configurar os parâmetros, guardar e carregar cenários em JSON, executar a simulação, ver os gráficos e limpar os dados. Os parâmetros são validados antes de serem aceites, tanto no formulário como nos ficheiros JSON.
 
-## 3. Metodologia e Indicadores (KPIs)
+## 3. Modelo de Simulação
 
-O motor de simulação recorre a uma **Lista de Eventos Futuros (FEL)** para avançar o relógio diretamente entre eventos relevantes (chegada de uma amostra ou fim de análise), em vez de iterar segundo a segundo. Quando todas as máquinas estão ocupadas, as amostras aguardam numa fila única com disciplina **FIFO** (*First In, First Out*). Os tempos entre chegadas e de serviço são gerados com recurso à biblioteca `numpy`.
+- **Chegadas:** processo de Poisson. O tempo entre chegadas segue uma distribuição exponencial, com λ convertido de amostras/hora para amostras/minuto.
+- **Tempo de análise:** distribuição normal, exponencial ou uniforme, nunca inferior a 1 minuto. Na uniforme, o intervalo é [média − desvio, média + desvio].
+- **Fila:** única, com disciplina FIFO (*First In, First Out*) dentro de cada prioridade.
+- **Fim do turno:** deixam de chegar amostras e as análises já iniciadas terminam sempre. Com `drain_queue` ativo, a fila que sobra também é analisada; sem ele, essas amostras ficam por analisar.
 
-No final do turno, a interface apresenta **5 indicadores de desempenho (KPIs)**:
+O motor usa uma **Lista de Eventos Futuros (FEL)** para avançar o relógio diretamente de evento em evento.
 
-- **Volume Concluído:** Número total de amostras totalmente analisadas durante o turno.
-- **Espera Média (Wq):** Tempo médio (em minutos) que cada amostra aguarda na fila antes de entrar num analisador.
-- **Turnaround Médio (W):** Tempo médio total de permanência no laboratório (espera + tempo de serviço).
-- **Fila Média (Lq):** Número médio ponderado de amostras retidas na fila ao longo do turno.
-- **Ocupação Média (rho):** Percentagem média do tempo em que os analisadores estiveram em funcionamento.
+### Triagem com prioridades (funcionalidade extra)
 
-## 4. Visualização Gráfica (`graficos.py`)
+Cada amostra que chega é classificada como **urgente** (prioridade 1) ou de **rotina** (prioridade 2). O parâmetro `pct_urgentes` indica a percentagem de urgentes e é 0 por omissão; nesse caso, a fila é FIFO simples.
 
-Após executar uma simulação, o botão **Ver Gráficos** gera 4 representações em `matplotlib`:
+- As urgentes passam à frente das amostras de rotina que estão na fila.
+- Entre amostras com a mesma prioridade, mantém-se a ordem de chegada.
+- Uma análise já iniciada nunca é interrompida, por isso uma amostra urgente também pode ter de esperar.
 
-1. **Evolução da Fila de Espera ao Longo do Turno:** Gráfico de degraus (`step`) que ilustra o comportamento discreto do número de amostras em espera.
-2. **Taxa de Ocupação por Analisador (%):** Gráfico de barras comparando a carga de trabalho individual de cada máquina.
-3. **Distribuição dos Tempos de Espera (Wq):** Histograma que evidencia a concentração de amostras com espera reduzida face aos picos ocasionais.
-4. **Análise de Gargalos (Wq vs. λ):** Curva de sensibilidade variando a taxa de chegada (λ) entre 10 e 60 amostras/hora para identificar o ponto de saturação do laboratório.
+É uma versão simplificada, com dois níveis, da ideia da triagem de Manchester. Na tabela da interface, as amostras urgentes aparecem destacadas a laranja.
 
-## 5. Análise de Cenários Testados (λ = 20 amostras/h, 480 min)
+### Fluxo de eventos
 
-| Métrica | 4 Máquinas (Padrão) | 2 Máquinas (Gargalo) |
-| :--- | :---: | :---: |
-| **Volume Concluído** | 155 amostras | 153 amostras |
-| **Espera Média (Wq)** | 1.22 min | 93.55 min |
-| **Turnaround Médio (W)** | 9.22 min | 101.5 min |
-| **Fila Média (Lq)** | 0.39 | 23.17 |
-| **Ocupação Média (rho)** | 63.57% | 98.48% |
+```mermaid
+flowchart TD
+    A[Gerar todas as chegadas do turno] --> B{Há eventos na FEL?}
+    B -- Não --> Z[Calcular as métricas]
+    B -- Sim --> C[Retirar o próximo evento e avançar o relógio]
+    C --> D{Tipo de evento}
+    D -- CHEGADA --> E{Há uma máquina livre?}
+    E -- Sim --> F[Ocupar a máquina e agendar a SAIDA]
+    E -- Não --> G[Colocar a amostra na fila, segundo a prioridade]
+    D -- SAIDA --> H[Registar a amostra concluída]
+    H --> I{Há fila e pode ser atendida?}
+    I -- Sim --> J[Retirar a primeira da fila e agendar a sua SAIDA]
+    I -- Não --> K[Libertar a máquina]
+    F --> B
+    G --> B
+    J --> B
+    K --> B
+```
 
-Com 4 máquinas o sistema absorve confortavelmente a procura. Ao reduzir para 2 máquinas, a ocupação encosta nos 98.5% e forma-se um gargalo severo. Adicionalmente, a análise de gargalos variando λ entre 10 e 60 amostras/h mostra que, para 4 máquinas, o tempo de espera dispara de forma acentuada a partir de λ = 30 amostras/hora.
+## 4. Métricas
 
-## 6. Conclusão
+- **Concluídas / Recebidas:** amostras analisadas e amostras que chegaram.
+- **Concluídas no Turno:** amostras cuja análise terminou antes do fim do turno.
+- **Por Analisar:** amostras que ficaram na fila no fim (só sem `drain_queue`).
+- **Espera Média (Wq), Espera Máxima e Sem Espera:** tempo na fila e percentagem de amostras atendidas de imediato.
+- **Espera Urgentes e Espera Rotina:** tempo médio na fila de cada prioridade.
+- **Turnaround (W):** tempo médio total no laboratório (espera + análise).
+- **Fila Média (Lq) e Pico da Fila:** tamanho médio da fila, ponderado pelo tempo, e tamanho máximo.
+- **Ocupação (rho):** percentagem do tempo total simulado em que os analisadores estiveram a trabalhar.
 
-Este projeto permitiu aplicar conceitos de Simulação de Eventos Discretos, modularização de código, persistência de dados em JSON e construção de interfaces gráficas em Python. Os resultados demonstram na prática como o dimensionamento dos recursos impacta diretamente os tempos de espera e a eficiência operacional de um laboratório clínico.
+Os tempos de espera e o turnaround só contam as amostras analisadas.
+
+## 5. Gráficos
+
+O botão **Ver Gráficos** mostra os 4 gráficos dentro da janela principal:
+
+1. **Evolução da Fila de Espera**, com a fila média (Lq).
+2. **Taxa de Ocupação por Analisador**, com a ocupação média (rho).
+3. **Distribuição dos Tempos de Espera**, com a espera média (Wq). Quando há urgentes, aparecem numa cor diferente.
+4. **Análise de Gargalos (Wq vs. λ)**, com λ entre 10 e 60 amostras/hora e a capacidade máxima do laboratório. Cada ponto é a média de 10 simulações.
+
+## 6. Análise de Cenários (λ = 20 amostras/h, turno de 480 min)
+
+Como cada simulação depende de valores aleatórios, a tabela apresenta a **média de 200 simulações** por cenário. Pode ser reproduzida com `python motor_simulacao.py`.
+
+| Métrica | 4 máquinas | 2 máquinas | 2 máquinas, sem drenar |
+|---|---|---|---|
+| Amostras recebidas | 160.09 | 160.26 | 159.83 |
+| Amostras concluídas (total) | 160.09 | 160.26 | 119.06 |
+| Concluídas dentro do turno | 156.94 | 117.14 | 117.06 |
+| Por analisar no fim | 0.00 | 0.00 | 40.77 |
+| Espera média Wq (min) | 1.20 | 83.97 | 61.04 |
+| Espera máxima (min) | 9.51 | 169.92 | 124.21 |
+| Amostras sem espera | 65.04% | 2.36% | 3.14% |
+| Turnaround médio W (min) | 9.20 | 91.98 | 69.06 |
+| Fila média Lq | 0.40 | 20.67 | 20.83 |
+| Pico da fila | 5.20 | 42.94 | 42.58 |
+| Ocupação média rho | 65.77% | 98.48% | 98.18% |
+| Tempo total simulado (min) | 487.16 | 651.25 | 485.88 |
+
+**Capacidade.** Cada analisador faz em média 60 / 8 = 7.5 análises por hora. Com 4 máquinas, a capacidade é de 30 amostras/hora, acima das 20 que chegam. Com 2 máquinas é de apenas 15 amostras/hora, por isso a fila cresce durante todo o turno.
+
+**4 máquinas.** O laboratório responde bem à procura: cerca de 65% das amostras não esperam e a espera média é de 1.2 minutos.
+
+**2 máquinas.** Só cerca de 117 das 160 amostras ficam prontas dentro do turno. Para analisar as restantes, o laboratório tem de funcionar, em média, mais 171 minutos (quase 3 horas).
+
+**2 máquinas, sem drenar a fila.** O trabalho termina perto da hora de fecho, mas cerca de 41 amostras ficam por analisar. A espera média parece menor, mas apenas porque essas amostras não entram no cálculo.
+
+**Ponto de saturação.** Com 4 máquinas, a espera começa a subir de forma acentuada perto de λ = 30 amostras/hora, que é a capacidade máxima do laboratório. Acima desse valor chegam mais amostras do que as que podem ser analisadas.
+
+### Efeito da triagem
+
+Com 2 máquinas, comparou-se a fila FIFO simples com um cenário em que 20% das amostras são urgentes (média de 200 simulações):
+
+| Métrica | FIFO simples | Com 20% de urgentes |
+|---|---|---|
+| Espera média global Wq (min) | 83.97 | 82.48 |
+| Espera média das urgentes (min) | — | 3.25 |
+| Espera média da rotina (min) | 83.97 | 102.16 |
+| Espera máxima (min) | 169.92 | 174.23 |
+| Concluídas dentro do turno | 117.14 | 116.99 |
+| Ocupação média rho | 98.48% | 98.42% |
+
+As urgentes esperam cerca de 3 minutos, mesmo com o laboratório saturado. Em troca, a espera da rotina sobe cerca de 18 minutos. A espera média global e as amostras concluídas no turno quase não mudam: a triagem não aumenta a capacidade do laboratório, apenas altera quem espera. As pequenas diferenças nestes valores devem-se à aleatoriedade das simulações.
+
+## 7. Conclusão
+
+Este projeto permitiu aplicar conceitos de Simulação de Eventos Discretos, modularização de código, persistência de dados em JSON e construção de interfaces gráficas em Python. Os resultados mostram como o número de analisadores influencia diretamente os tempos de espera e a capacidade de resposta de um laboratório clínico, e que a triagem protege as amostras urgentes, mas não resolve a falta de capacidade.

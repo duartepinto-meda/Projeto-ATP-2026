@@ -1,81 +1,101 @@
-import matplotlib.pyplot as plt
-from motor_simulacao import executar_simulacao
+import matplotlib
+from matplotlib.figure import Figure
+from motor_simulacao import media_de_simulacoes, URGENTE, ROTINA
 
+REPETICOES_GARGALO = 10
 
-def grafico_evolucao_fila(resultados):
+# Letra mais pequena para os 4 gráficos caberem na janela
+matplotlib.rcParams.update({"font.size": 8, "axes.titlesize": 9})
+
+def grafico_evolucao_fila(eixo, resultados):
     """Gráfico 1: Evolução do tamanho da fila ao longo do tempo."""
     historico = resultados["historico_fila"]
     tempos = [ponto[0] for ponto in historico]
     tamanhos = [ponto[1] for ponto in historico]
+    media = resultados["lq_medio"]
 
-    plt.figure(figsize=(8, 4))
-    plt.step(tempos, tamanhos, where="post", color="#10375c", linewidth=1.8)
-    plt.title("Evolução da Fila de Espera ao Longo do Turno")
-    plt.xlabel("Tempo (minutos)")
-    plt.ylabel("Nº de Amostras na Fila")
-    plt.grid(True, linestyle="--", alpha=0.5)
-    plt.tight_layout()
-    plt.show()
+    eixo.step(tempos, tamanhos, where="post", color="#10375c", linewidth=1.5)
+    eixo.axhline(media, color="#a82828", linestyle="--", label=f"Média Lq = {media:.2f}")
+    eixo.set_title("Evolução da Fila de Espera")
+    eixo.set_xlabel("Tempo (minutos)")
+    eixo.set_ylabel("Nº de amostras na fila")
+    eixo.grid(True, linestyle="--", alpha=0.5)
+    eixo.legend()
 
-
-def grafico_ocupacao_maquinas(resultados):
+def grafico_ocupacao_maquinas(eixo, resultados):
     """Gráfico 2: Percentagem de ocupação de cada analisador."""
     ocupacao = resultados["ocupacao_por_maquina"]
-    maquinas = list(ocupacao.keys())
+    # Só o número da máquina, para os nomes não se sobreporem
+    maquinas = [nome.replace("Máquina ", "M") for nome in ocupacao]
     valores = list(ocupacao.values())
+    media = resultados["rho_medio"]
 
-    plt.figure(figsize=(7, 4))
-    barras = plt.bar(maquinas, valores, color="#26669b")
-    plt.title("Taxa de Ocupação por Analisador (%)")
-    plt.ylabel("Ocupação (%)")
-    plt.ylim(0, 105)
-    plt.grid(axis="y", linestyle="--", alpha=0.5)
+    barras = eixo.bar(maquinas, valores, color="#26669b")
+    eixo.axhline(media, color="#a82828", linestyle="--", label=f"Média rho = {media:.1f}%")
+    eixo.set_title("Taxa de Ocupação por Analisador")
+    eixo.set_ylabel("Ocupação (%)")
+    eixo.set_ylim(0, 125)
+    eixo.grid(axis="y", linestyle="--", alpha=0.5)
+    eixo.legend(loc="upper right")
 
-    for barra, val in zip(barras, valores):
-        plt.text(barra.get_x() + barra.get_width() / 2, val + 1.5,
-                 f"{val:.1f}%", ha="center", va="bottom", fontweight="bold")
+    if len(maquinas) <= 8:
+        for barra, val in zip(barras, valores):
+            eixo.text(barra.get_x() + barra.get_width() / 2, val / 2,
+                      f"{val:.1f}%", ha="center", va="center", color="white", fontweight="bold")
 
-    plt.tight_layout()
-    plt.show()
-
-def grafico_histograma_espera(resultados):
+def grafico_histograma_espera(eixo, resultados):
     """Gráfico 3: Distribuição dos tempos de espera (Wq) das amostras."""
-    esperas = [a["tempo_espera"] for a in resultados["log_amostras"]]
+    amostras = resultados["log_amostras"]
+    rotina = [a["tempo_espera"] for a in amostras if a["prioridade"] == ROTINA]
+    urgentes = [a["tempo_espera"] for a in amostras if a["prioridade"] == URGENTE]
+    media = resultados["wq_medio"]
 
-    plt.figure(figsize=(7, 4))
-    plt.hist(esperas, bins=15, color="#10375c", edgecolor="white", alpha=0.9)
-    plt.title("Distribuição dos Tempos de Espera na Fila (Wq)")
-    plt.xlabel("Tempo de Espera (minutos)")
-    plt.ylabel("Nº de Amostras")
-    plt.grid(axis="y", linestyle="--", alpha=0.5)
-    plt.tight_layout()
-    plt.show()
+    if urgentes:
+        # Barras empilhadas, para comparar as urgentes com a rotina
+        eixo.hist([urgentes, rotina], bins=15, stacked=True, color=["#e08a1e", "#10375c"],
+                  edgecolor="white", label=["Urgentes", "Rotina"])
+    else:
+        eixo.hist(rotina, bins=15, color="#10375c", edgecolor="white", alpha=0.9)
+    eixo.axvline(media, color="#a82828", linestyle="--", label=f"Média Wq = {media:.2f} min")
+    eixo.set_title("Distribuição dos Tempos de Espera (Wq)")
+    eixo.set_xlabel("Tempo de espera (minutos)")
+    eixo.set_ylabel("Nº de amostras")
+    eixo.grid(axis="y", linestyle="--", alpha=0.5)
+    eixo.legend()
 
-
-def grafico_gargalos_lambda(config_base):
-    """Gráfico 4: Análise de gargalos variando lambda de 10 a 60 amostras/h."""
+def grafico_gargalos_lambda(eixo, config_base):
+    """
+    Gráfico 4: Análise de gargalos variando lambda de 10 a 60 amostras/h.
+    Cada ponto é a média de várias simulações.
+    """
     taxas_lambda = list(range(10, 65, 5))
     esperas_medias = []
 
     for taxa in taxas_lambda:
         cfg_teste = config_base.copy()
         cfg_teste["lambda_rate"] = float(taxa)
-        res = executar_simulacao(cfg_teste)
-        esperas_medias.append(res["wq_medio"])
+        medias = media_de_simulacoes(cfg_teste, REPETICOES_GARGALO)
+        esperas_medias.append(medias["wq_medio"])
 
-    plt.figure(figsize=(8, 4))
-    plt.plot(taxas_lambda, esperas_medias, marker="o", color="#a82828", linewidth=2)
-    plt.title("Análise de Gargalos: Espera Média (Wq) vs. Taxa de Chegada (λ)")
-    plt.xlabel("Taxa de Chegada λ (amostras/hora)")
-    plt.ylabel("Espera Média Wq (minutos)")
-    plt.grid(True, linestyle="--", alpha=0.5)
-    plt.tight_layout()
-    plt.show()
+    # Amostras por hora que as máquinas conseguem analisar, no máximo
+    capacidade = config_base["num_maquinas"] * 60.0 / config_base["mean_service_time"]
 
+    eixo.plot(taxas_lambda, esperas_medias, marker="o", color="#a82828", linewidth=2)
+    if capacidade <= 60:
+        eixo.axvline(capacidade, color="#10375c", linestyle=":",
+                     label=f"Capacidade máxima = {capacidade:.0f}/h")
+        eixo.legend()
+    eixo.set_title("Análise de Gargalos: Wq vs. λ")
+    eixo.set_xlabel("Taxa de chegada λ (amostras/hora)")
+    eixo.set_ylabel("Espera média Wq (min)")
+    eixo.grid(True, linestyle="--", alpha=0.5)
 
-def mostrar_todos_graficos(resultados, config_atual):
-    """Abre os 4 gráficos de análise em sequência."""
-    grafico_evolucao_fila(resultados)
-    grafico_ocupacao_maquinas(resultados)
-    grafico_histograma_espera(resultados)
-    grafico_gargalos_lambda(config_atual)
+def criar_figura_graficos(resultados, config):
+    """Cria uma única figura com os 4 gráficos de análise."""
+    figura = Figure(figsize=(9.5, 3.5), dpi=100, layout="constrained")
+    eixos = figura.subplots(2, 2)
+    grafico_evolucao_fila(eixos[0, 0], resultados)
+    grafico_ocupacao_maquinas(eixos[0, 1], resultados)
+    grafico_histograma_espera(eixos[1, 0], resultados)
+    grafico_gargalos_lambda(eixos[1, 1], config)
+    return figura

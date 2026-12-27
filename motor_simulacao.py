@@ -1,14 +1,69 @@
+import math
 import numpy as np
+
 CONFIG_PADRAO = {
-    "lambda_rate": 20.0,               
-    "num_maquinas": 4,                
-    "service_distribution": "normal", 
-    "mean_service_time": 8.0,        
-    "service_std_dev": 2.0,        
-    "simulation_time": 480.0,       
-    "drain_queue": True,             
-    "t_minimo": 1.0                 
+    "lambda_rate": 20.0,               # amostras por hora
+    "num_maquinas": 4,
+    "service_distribution": "normal",  # "normal", "exponential" ou "uniform"
+    "mean_service_time": 8.0,          # minutos
+    "service_std_dev": 2.0,            # minutos
+    "simulation_time": 480.0,          # minutos (turno de 8 horas)
+    "drain_queue": True,               # analisar a fila que sobra no fim do turno
+    "t_minimo": 1.0,                   # duração mínima de uma análise (minutos)
+    "pct_urgentes": 0.0                # % de amostras urgentes (0 = fila FIFO simples)
 }
+
+# Parâmetros que podem faltar num cenário JSON
+PARAMETROS_OPCIONAIS = ["t_minimo", "pct_urgentes"]
+
+# Prioridades clínicas: menor número = maior urgência
+URGENTE = 1
+ROTINA = 2
+
+DISTRIBUICOES = ["normal", "exponential", "uniform"]
+
+def validar_config(config):
+    """
+    Verifica se a configuração pode ser simulada.
+    Devolve a lista de erros encontrados (vazia se estiver tudo bem).
+    """
+    if not isinstance(config, dict):
+        return ["O cenário tem de ser um conjunto de parâmetros."]
+
+    erros = []
+    for chave in CONFIG_PADRAO:
+        if chave not in config and chave not in PARAMETROS_OPCIONAIS:
+            erros.append(f"Falta o parâmetro '{chave}'.")
+
+    for chave in ["lambda_rate", "mean_service_time", "simulation_time", "service_std_dev", "t_minimo"]:
+        if chave in config:
+            valor = config[chave]
+            if type(valor) not in (int, float) or not math.isfinite(valor):
+                erros.append(f"'{chave}' tem de ser um número.")
+            elif chave == "service_std_dev" and valor < 0:
+                erros.append("'service_std_dev' não pode ser negativo.")
+            elif chave != "service_std_dev" and valor <= 0:
+                erros.append(f"'{chave}' tem de ser maior do que zero.")
+
+    if "pct_urgentes" in config:
+        valor = config["pct_urgentes"]
+        if type(valor) not in (int, float) or not 0 <= valor <= 100:
+            erros.append("'pct_urgentes' tem de ser um número entre 0 e 100.")
+
+    if "num_maquinas" in config:
+        if type(config["num_maquinas"]) is not int or config["num_maquinas"] < 1:
+            erros.append("'num_maquinas' tem de ser um número inteiro maior do que zero.")
+
+    if "service_distribution" in config and config["service_distribution"] not in DISTRIBUICOES:
+        erros.append("'service_distribution' tem de ser normal, exponential ou uniform.")
+
+    if "drain_queue" in config and type(config["drain_queue"]) is not bool:
+        erros.append("'drain_queue' tem de ser verdadeiro ou falso.")
+
+    if not erros and config["mean_service_time"] < config.get("t_minimo", 1.0):
+        erros.append("'mean_service_time' não pode ser menor do que a duração mínima de uma análise.")
+
+    return erros
 
 def gerar_intervalo_chegada(lambda_rate_hora):
     """
@@ -17,7 +72,6 @@ def gerar_intervalo_chegada(lambda_rate_hora):
     lambda_por_minuto = lambda_rate_hora / 60.0
     media_intervalo = 1.0 / lambda_por_minuto
     return float(np.random.exponential(scale=media_intervalo))
-
 
 def gerar_tempo_servico(config):
     """
@@ -42,14 +96,42 @@ def gerar_tempo_servico(config):
 
     return float(max(t_min, duracao))
 
+def sortear_prioridade(pct_urgentes):
+    """Decide se uma amostra que chega é urgente ou de rotina."""
+    if pct_urgentes > 0 and np.random.uniform(0, 100) < pct_urgentes:
+        return URGENTE
+    return ROTINA
+
+def inserir_na_fila(fila, amostra):
+    """
+    Insere uma amostra na fila respeitando a prioridade clínica:
+    as urgentes passam à frente das de rotina e, dentro da mesma
+    prioridade, mantém-se a ordem de chegada (FIFO).
+    """
+    i = 0
+    while i < len(fila) and fila[i]["prioridade"] <= amostra["prioridade"]:
+        i += 1
+    fila.insert(i, amostra)
+
+def media(valores):
+    """Média de uma lista (0 se estiver vazia)."""
+    if not valores:
+        return 0.0
+    return sum(valores) / len(valores)
+
 def executar_simulacao(config):
     """
     Executa uma simulação de eventos discretos (DES) completa
     para o laboratório de análises clínicas.
     """
+    erros = validar_config(config)
+    if erros:
+        raise ValueError("\n".join(erros))
+
     tempo_limite = config["simulation_time"]
     num_maquinas = config["num_maquinas"]
-    drain_queue = config.get("drain_queue", True)
+    drain_queue = config["drain_queue"]
+    pct_urgentes = config.get("pct_urgentes", 0.0)
 
     maquinas = [
         {
@@ -63,17 +145,23 @@ def executar_simulacao(config):
     ]
 
     fila_espera = []
-    fel = []  
+    fel = []
 
     log_amostras = []
-    historico_fila = [(0.0, 0)]  
-    chegadas_registo = {}        
+    historico_fila = [(0.0, 0)]
+    chegadas_registo = {}
     contador_amostras = 0
+
+    # Todas as chegadas do turno são geradas antes de a simulação começar
     tempo_chegada = gerar_intervalo_chegada(config["lambda_rate"])
     while tempo_chegada < tempo_limite:
         contador_amostras += 1
         id_amostra = f"A_{contador_amostras:03d}"
-        chegadas_registo[id_amostra] = tempo_chegada
+        chegadas_registo[id_amostra] = {
+            "id": id_amostra,
+            "tempo_chegada": tempo_chegada,
+            "prioridade": sortear_prioridade(pct_urgentes),
+        }
         fel.append((tempo_chegada, "CHEGADA", id_amostra))
         tempo_chegada += gerar_intervalo_chegada(config["lambda_rate"])
 
@@ -81,9 +169,6 @@ def executar_simulacao(config):
     tempo_atual = 0.0
     while fel:
         tempo_atual, tipo_evento, id_amostra = fel.pop(0)
-
-        if not drain_queue and tempo_atual > tempo_limite:
-            break
 
         if tipo_evento == "CHEGADA":
             maquina_livre = None
@@ -100,7 +185,7 @@ def executar_simulacao(config):
                 fel.append((tempo_atual + duracao, "SAIDA", id_amostra))
                 fel.sort(key=lambda evento: evento[0])
             else:
-                fila_espera.append(id_amostra)
+                inserir_na_fila(fila_espera, chegadas_registo[id_amostra])
                 historico_fila.append((tempo_atual, len(fila_espera)))
 
         elif tipo_evento == "SAIDA":
@@ -110,7 +195,7 @@ def executar_simulacao(config):
                     maquina = m
                     break
 
-            t_chegada = chegadas_registo[id_amostra]
+            t_chegada = chegadas_registo[id_amostra]["tempo_chegada"]
             t_inicio = maquina["tempo_inicio_atual"]
             duracao = tempo_atual - t_inicio
             espera = t_inicio - t_chegada
@@ -119,6 +204,7 @@ def executar_simulacao(config):
 
             log_amostras.append({
                 "id": id_amostra,
+                "prioridade": chegadas_registo[id_amostra]["prioridade"],
                 "tempo_chegada": round(t_chegada, 2),
                 "tempo_inicio": round(t_inicio, 2),
                 "tempo_saida": round(tempo_atual, 2),
@@ -127,8 +213,12 @@ def executar_simulacao(config):
                 "maquina": maquina["id"],
             })
 
-            if fila_espera:
-                prox_amostra = fila_espera.pop(0)
+            # Depois do fim do turno, a fila só continua a ser atendida com drain_queue.
+            # As análises que já tinham começado terminam sempre.
+            pode_atender = drain_queue or tempo_atual <= tempo_limite
+
+            if fila_espera and pode_atender:
+                prox_amostra = fila_espera.pop(0)["id"]
                 historico_fila.append((tempo_atual, len(fila_espera)))
                 nova_duracao = gerar_tempo_servico(config)
                 maquina["amostra_atual"] = prox_amostra
@@ -139,51 +229,106 @@ def executar_simulacao(config):
                 maquina["ocupada"] = False
                 maquina["amostra_atual"] = None
                 maquina["tempo_inicio_atual"] = None
+
     tempo_total_sim = max(tempo_atual, tempo_limite)
+    historico_fila.append((tempo_total_sim, len(fila_espera)))
+
+    # Métricas das amostras analisadas
     volume_concluido = len(log_amostras)
+    concluidas_no_turno = sum(1 for a in log_amostras if a["tempo_saida"] <= tempo_limite)
+    esperas = [a["tempo_espera"] for a in log_amostras]
+    esperas_urgentes = [a["tempo_espera"] for a in log_amostras if a["prioridade"] == URGENTE]
+    esperas_rotina = [a["tempo_espera"] for a in log_amostras if a["prioridade"] == ROTINA]
 
     if volume_concluido > 0:
-        wq_medio = sum(a["tempo_espera"] for a in log_amostras) / volume_concluido
+        wq_medio = sum(esperas) / volume_concluido
         w_medio = sum(a["tempo_espera"] + a["tempo_servico"] for a in log_amostras) / volume_concluido
+        espera_maxima = max(esperas)
+        pct_sem_espera = sum(1 for e in esperas if e == 0) / volume_concluido * 100.0
     else:
         wq_medio = 0.0
         w_medio = 0.0
+        espera_maxima = 0.0
+        pct_sem_espera = 0.0
 
+    # Fila média = área debaixo do gráfico da fila / tempo total
     area_fila = 0.0
     for i in range(len(historico_fila) - 1):
         t0, tam0 = historico_fila[i]
         t1, _ = historico_fila[i + 1]
         area_fila += tam0 * (t1 - t0)
-    t_ult, tam_ult = historico_fila[-1]
-    area_fila += tam_ult * max(0.0, tempo_total_sim - t_ult)
-    lq_medio = area_fila / tempo_total_sim if tempo_total_sim > 0 else 0.0
+    lq_medio = area_fila / tempo_total_sim
+    pico_fila = max(tamanho for _, tamanho in historico_fila)
 
     ocupacao_por_maquina = {}
     for m in maquinas:
-        ocup_pct = (m["tempo_ocupado_total"] / tempo_total_sim) * 100.0 if tempo_total_sim > 0 else 0.0
-        ocupacao_por_maquina[m["id"]] = round(min(ocup_pct, 100.0), 2)
+        ocup_pct = (m["tempo_ocupado_total"] / tempo_total_sim) * 100.0
+        ocupacao_por_maquina[m["id"]] = round(ocup_pct, 2)
 
-    rho_medio = sum(ocupacao_por_maquina.values()) / len(maquinas) if maquinas else 0.0
+    rho_medio = sum(ocupacao_por_maquina.values()) / len(maquinas)
 
     return {
         "volume_recebido": contador_amostras,
         "volume_concluido": volume_concluido,
+        "concluidas_no_turno": concluidas_no_turno,
+        "por_analisar": len(fila_espera),
         "wq_medio": round(wq_medio, 2),
+        "urgentes_concluidas": len(esperas_urgentes),
+        "wq_urgentes": round(media(esperas_urgentes), 2),
+        "wq_rotina": round(media(esperas_rotina), 2),
+        "espera_maxima": round(espera_maxima, 2),
+        "pct_sem_espera": round(pct_sem_espera, 2),
         "w_medio": round(w_medio, 2),
         "lq_medio": round(lq_medio, 2),
+        "pico_fila": pico_fila,
         "rho_medio": round(rho_medio, 2),
         "ocupacao_por_maquina": ocupacao_por_maquina,
         "historico_fila": historico_fila,
         "log_amostras": log_amostras,
         "tempo_total": round(tempo_total_sim, 2),
-    }            
+    }
+
+METRICAS = [
+    ("volume_recebido", "Amostras recebidas"),
+    ("volume_concluido", "Amostras concluídas (total)"),
+    ("concluidas_no_turno", "Concluídas dentro do turno"),
+    ("por_analisar", "Por analisar no fim"),
+    ("wq_medio", "Espera média Wq (min)"),
+    ("urgentes_concluidas", "Urgentes concluídas"),
+    ("wq_urgentes", "Espera média das urgentes (min)"),
+    ("wq_rotina", "Espera média da rotina (min)"),
+    ("espera_maxima", "Espera máxima (min)"),
+    ("pct_sem_espera", "Amostras sem espera (%)"),
+    ("w_medio", "Turnaround médio W (min)"),
+    ("lq_medio", "Fila média Lq (amostras)"),
+    ("pico_fila", "Pico da fila (amostras)"),
+    ("rho_medio", "Ocupação média rho (%)"),
+    ("tempo_total", "Tempo total simulado (min)"),
+]
+
+def media_de_simulacoes(config, repeticoes):
+    """
+    Repete a simulação várias vezes e devolve a média de cada métrica.
+    Uma só simulação depende muito da sorte; a média é mais fiável.
+    """
+    resultados = [executar_simulacao(config) for _ in range(repeticoes)]
+    medias = {}
+    for chave, _ in METRICAS:
+        medias[chave] = sum(r[chave] for r in resultados) / repeticoes
+    return medias
 
 if __name__ == "__main__":
-    resultados = executar_simulacao(CONFIG_PADRAO)
-    print(f"Amostras recebidas: {resultados['volume_recebido']}")
-    print(f"Amostras concluídas: {resultados['volume_concluido']}")
-    print(f"Espera média (Wq): {resultados['wq_medio']} min")
-    print(f"Turnaround médio (W): {resultados['w_medio']} min")
-    print(f"Fila média (Lq): {resultados['lq_medio']} amostras")
-    print(f"Ocupação média (rho): {resultados['rho_medio']}%")
-    print(f"Ocupação por máquina: {resultados['ocupacao_por_maquina']}")
+    # Reproduz a tabela de cenários do README
+    REPETICOES = 200
+    cenarios = [
+        ("4 máquinas", {**CONFIG_PADRAO}),
+        ("2 máquinas", {**CONFIG_PADRAO, "num_maquinas": 2}),
+        ("2 máquinas, sem drenar a fila", {**CONFIG_PADRAO, "num_maquinas": 2, "drain_queue": False}),
+        ("2 máquinas, 20% de urgentes", {**CONFIG_PADRAO, "num_maquinas": 2, "pct_urgentes": 20.0}),
+    ]
+    np.random.seed(42)
+    for nome, cfg in cenarios:
+        medias = media_de_simulacoes(cfg, REPETICOES)
+        print(f"\n{nome} (média de {REPETICOES} simulações)")
+        for chave, descricao in METRICAS:
+            print(f"  {descricao}: {medias[chave]:.2f}")
