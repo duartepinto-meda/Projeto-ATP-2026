@@ -2,7 +2,7 @@
 
 - **UC:** Algoritmos e Técnicas de Programação (2026/2027)
 - **Instituição:** Universidade do Minho
-- **Autores:** José Duarte de Oliveira Pinto (a110647), Meira [Nome Completo e Número de Aluno]
+- **Autores:** José Duarte de Oliveira Pinto (a110647), Sofia Araújo Meirinhos (a109855)
 
 Aplicação desenvolvida em Python que utiliza **Simulação de Eventos Discretos (DES)** para modelar um turno de trabalho num laboratório de análises clínicas com múltiplos analisadores em paralelo, fila de espera FIFO, interface gráfica interativa e visualização analítica.
 
