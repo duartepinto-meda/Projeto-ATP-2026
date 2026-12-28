@@ -1,12 +1,13 @@
 import json
 import FreeSimpleGUI as sg
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
+from matplotlib.figure import Figure
 from motor_simulacao import CONFIG_PADRAO, DISTRIBUICOES, URGENTE, executar_simulacao, validar_config
 from graficos import criar_figura_graficos
 
 sg.theme("LightBlue")
 
-def cria_cartao_kpi(titulo, valor_inicial, key_valor):
+def cria_cartao_kpi(titulo: str, valor_inicial: str, key_valor: str) -> sg.Frame:
     """Gera um cartão estilizado para apresentar uma métrica chave."""
     return sg.Frame(
         titulo,
@@ -18,7 +19,7 @@ def cria_cartao_kpi(titulo, valor_inicial, key_valor):
         border_width=2
     )
 
-def monta_painel_kpis():
+def monta_painel_kpis() -> list[list[sg.Frame]]:
     """Monta duas linhas de cartões: os 5 KPIs principais e as métricas complementares."""
     return [
         [
@@ -34,7 +35,7 @@ def monta_painel_kpis():
             cria_cartao_kpi("Espera Máxima", "--", "-KPI_WQMAX-"),
             cria_cartao_kpi("Sem Espera", "--", "-KPI_SEMESP-"),
             cria_cartao_kpi("Pico da Fila", "--", "-KPI_PICO-"),
-            cria_cartao_kpi("Por Analisar", "--", "-KPI_PORAN-"),
+            cria_cartao_kpi("Por Analisar / Rejeitadas", "--", "-KPI_PORAN-"),
             cria_cartao_kpi("Espera Rotina", "--", "-KPI_WQROT-"),
         ],
     ]
@@ -45,11 +46,11 @@ CHAVES_KPI = [
     "-KPI_WQURG-", "-KPI_WQROT-",
 ]
 
-def ler_decimal(texto):
+def ler_decimal(texto: str) -> float:
     """Converte texto em número, aceitando vírgula ou ponto decimal."""
     return float(texto.strip().replace(",", "."))
 
-def abrir_janela_config(config_atual):
+def abrir_janela_config(config_atual: dict) -> dict | None:
     """Abre a janela de parametrização e devolve a nova configuração (ou None se cancelada)."""
     col_labels = [
         [sg.Text("Taxa de Chegada (amostras/hora):", size=(30, 1))],
@@ -59,6 +60,7 @@ def abrir_janela_config(config_atual):
         [sg.Text("Desvio-Padrão (minutos):", size=(30, 1))],
         [sg.Text("Tempo de Simulação (minutos):", size=(30, 1))],
         [sg.Text("Amostras Urgentes (%):", size=(30, 1))],
+        [sg.Text("Prazo na Fila (min, 0 = sem limite):", size=(30, 1))],
         [sg.Text("Drenar Fila no Final (drain_queue):", size=(30, 1))],
     ]
 
@@ -72,6 +74,7 @@ def abrir_janela_config(config_atual):
         [sg.InputText(str(config_atual["service_std_dev"]), key="-DESVIO-", size=(15, 1))],
         [sg.InputText(str(config_atual["simulation_time"]), key="-TEMPO_SIM-", size=(15, 1))],
         [sg.InputText(str(config_atual.get("pct_urgentes", 0.0)), key="-URGENTES-", size=(15, 1))],
+        [sg.InputText(str(config_atual.get("tempo_max_espera", 0.0)), key="-PRAZO-", size=(15, 1))],
         [sg.Checkbox("Sim", default=config_atual["drain_queue"], key="-DRAIN-")],
     ]
 
@@ -102,6 +105,7 @@ def abrir_janela_config(config_atual):
                     "drain_queue": bool(values["-DRAIN-"]),
                     "t_minimo": config_atual.get("t_minimo", 1.0),
                     "pct_urgentes": ler_decimal(values["-URGENTES-"]),
+                    "tempo_max_espera": ler_decimal(values["-PRAZO-"]),
                 }
             except ValueError:
                 sg.popup_error("Introduz números válidos em todos os campos!\n"
@@ -123,7 +127,7 @@ CABECALHOS_TABELA = [
     "Saída (min)", "Espera Wq (min)", "Duração (min)", "Analisador"
 ]
 
-def guardar_cenario_json(config):
+def guardar_cenario_json(config: dict) -> None:
     """Pede um caminho ao utilizador e guarda a configuração atual em JSON."""
     caminho = sg.popup_get_file(
         "Guardar cenário como...",
@@ -140,7 +144,7 @@ def guardar_cenario_json(config):
         except OSError as e:
             sg.popup_error(f"Não foi possível guardar o ficheiro:\n{e}")
 
-def carregar_cenario_json():
+def carregar_cenario_json() -> dict | None:
     """Pede um ficheiro JSON e devolve a configuração (ou None se for inválida)."""
     caminho = sg.popup_get_file(
         "Selecionar ficheiro de cenário...",
@@ -163,15 +167,17 @@ def carregar_cenario_json():
         return None
     return config
 
-def descrever_config(config):
+def descrever_config(config: dict) -> str:
     """Resume um cenário numa linha de texto."""
     drenar = "sim" if config["drain_queue"] else "não"
+    prazo = config.get("tempo_max_espera", 0.0)
+    texto_prazo = f"{prazo} min" if prazo > 0 else "sem limite"
     return (f"λ = {config['lambda_rate']}/h | {config['num_maquinas']} máquina(s) | "
             f"{config['service_distribution']} (média {config['mean_service_time']} min, "
             f"desvio {config['service_std_dev']} min) | {config['simulation_time']} min | "
-            f"urgentes: {config.get('pct_urgentes', 0.0)}% | drenar fila: {drenar}")
+            f"urgentes: {config.get('pct_urgentes', 0.0)}% | prazo: {texto_prazo} | drenar fila: {drenar}")
 
-def mostrar_resultados(window, resultados):
+def mostrar_resultados(window: sg.Window, resultados: dict) -> None:
     """Preenche os cartões de KPIs e a tabela com os resultados da simulação."""
     window["-KPI_VOL-"].update(f"{resultados['volume_concluido']} / {resultados['volume_recebido']}")
     window["-KPI_WQ-"].update(f"{resultados['wq_medio']} min")
@@ -182,7 +188,7 @@ def mostrar_resultados(window, resultados):
     window["-KPI_WQMAX-"].update(f"{resultados['espera_maxima']} min")
     window["-KPI_SEMESP-"].update(f"{resultados['pct_sem_espera']}%")
     window["-KPI_PICO-"].update(str(resultados["pico_fila"]))
-    window["-KPI_PORAN-"].update(str(resultados["por_analisar"]))
+    window["-KPI_PORAN-"].update(f"{resultados['por_analisar']} / {resultados['rejeitadas']}")
     window["-KPI_WQROT-"].update(f"{resultados['wq_rotina']} min")
     if resultados["urgentes_concluidas"] > 0:
         window["-KPI_WQURG-"].update(f"{resultados['wq_urgentes']} min")
@@ -204,26 +210,42 @@ def mostrar_resultados(window, resultados):
     ]
     window["-TABELA_AMOSTRAS-"].update(values=dados_tabela, row_colors=linhas_urgentes)
 
-def desenhar_graficos(window, figura):
+def desenhar_graficos(window: sg.Window, figura: Figure) -> FigureCanvasTkAgg:
     """Desenha a figura do matplotlib dentro do separador de gráficos."""
     tela = FigureCanvasTkAgg(figura, master=window["-TELA-"].TKCanvas)
     tela.draw()
     tela.get_tk_widget().pack(fill="both", expand=True)
     return tela
 
-def apagar_graficos(tela):
+def apagar_graficos(tela: FigureCanvasTkAgg | None) -> None:
     """Retira da janela os gráficos desenhados antes (se existirem)."""
     if tela is not None:
         tela.get_tk_widget().destroy()
 
-def limpar_dados(window):
+def exportar_graficos(figura: Figure) -> None:
+    """Pede um caminho ao utilizador e guarda os 4 gráficos numa imagem PNG ou num PDF."""
+    caminho = sg.popup_get_file(
+        "Guardar gráficos como...",
+        save_as=True,
+        default_extension=".png",
+        file_types=(("Imagem PNG", "*.png"), ("Documento PDF", "*.pdf")),
+        no_window=True,
+    )
+    if caminho:
+        try:
+            figura.savefig(caminho, dpi=200)
+            sg.popup(f"Gráficos guardados com sucesso em:\n{caminho}", title="Guardar Gráficos")
+        except (OSError, ValueError) as e:
+            sg.popup_error(f"Não foi possível guardar os gráficos:\n{e}")
+
+def limpar_dados(window: sg.Window) -> None:
     """Volta a pôr os cartões e a tabela como no início."""
     for chave in CHAVES_KPI:
         window[chave].update("--")
     window["-TABELA_AMOSTRAS-"].update(values=[])
     window["-CFG_SIMULADA-"].update("Ainda sem resultados")
 
-def executar_interface():
+def executar_interface() -> None:
     """Janela principal que integra configuração, JSON, KPIs, tabela e gráficos."""
     config_atual = CONFIG_PADRAO.copy()
     config_simulada = None      # configuração que deu origem aos resultados mostrados
@@ -256,6 +278,7 @@ def executar_interface():
             sg.Button("📂 Carregar JSON", key="-CARREGAR-"),
             sg.Button("▶️ Executar Simulação", key="-CORRER-", button_color=("white", "#10375c")),
             sg.Button("📊 Ver Gráficos", key="-GRAFICOS-"),
+            sg.Button("💾 Guardar Gráficos", key="-EXPORTAR-"),
             sg.Button("🧹 Limpar Dados", key="-LIMPAR-"),
             sg.Button("Fechar", key="-FECHAR-"),
         ],
@@ -303,7 +326,7 @@ def executar_interface():
             tela = None
             window["-TAB_AMOSTRAS-"].select()
 
-        elif event == "-GRAFICOS-":
+        elif event in ("-GRAFICOS-", "-EXPORTAR-"):
             if ultimos_resultados is None:
                 sg.popup("Executa primeiro uma simulação para gerar os gráficos!", title="Aviso")
             else:
@@ -311,6 +334,9 @@ def executar_interface():
                     figura = criar_figura_graficos(ultimos_resultados, config_simulada)
                     tela = desenhar_graficos(window, figura)
                 window["-TAB_GRAFICOS-"].select()
+                if event == "-EXPORTAR-":
+                    window.refresh()
+                    exportar_graficos(tela.figure)
 
         elif event == "-LIMPAR-":
             limpar_dados(window)

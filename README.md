@@ -4,7 +4,7 @@
 - **Instituição:** Universidade do Minho
 - **Autores:** José Duarte de Oliveira Pinto (a110647), Sofia Araújo Meirinhos (a109855)
 
-Aplicação desenvolvida em Python que utiliza **Simulação de Eventos Discretos (DES)** para modelar um turno de trabalho num laboratório de análises clínicas com vários analisadores em paralelo, fila de espera FIFO, triagem opcional de amostras urgentes, interface gráfica e gráficos de análise.
+Aplicação desenvolvida em Python que utiliza **Simulação de Eventos Discretos (DES)** para modelar um turno de trabalho num laboratório de análises clínicas com vários analisadores em paralelo, fila de espera FIFO, triagem opcional de amostras urgentes, rejeição de amostras degradadas, interface gráfica e gráficos de análise.
 
 ## 1. Estrutura do Projeto
 
@@ -14,6 +14,7 @@ Aplicação desenvolvida em Python que utiliza **Simulação de Eventos Discreto
 - `graficos.py` — Criação dos 4 gráficos em `matplotlib`.
 - `cenario_2_maquinas.json` — Exemplo de cenário guardado (gargalo com 2 máquinas).
 - `cenario_urgencias.json` — Exemplo de cenário com 2 máquinas e 20% de amostras urgentes.
+- `cenario_degradacao.json` — O mesmo cenário, com um prazo máximo de 90 minutos na fila.
 - `requirements.txt` — Dependências (`FreeSimpleGUI`, `numpy`, `matplotlib`).
 
 ## 2. Como Executar
@@ -21,7 +22,7 @@ Aplicação desenvolvida em Python que utiliza **Simulação de Eventos Discreto
 1. Instalar as dependências: `pip install -r requirements.txt`
 2. Executar a aplicação: `python main.py`
 
-Na janela é possível configurar os parâmetros, guardar e carregar cenários em JSON, executar a simulação, ver os gráficos e limpar os dados. Os parâmetros são validados antes de serem aceites, tanto no formulário como nos ficheiros JSON.
+Na janela é possível configurar os parâmetros, guardar e carregar cenários em JSON, executar a simulação, ver os gráficos, guardá-los em PNG ou PDF e limpar os dados. Os parâmetros são validados antes de serem aceites, tanto no formulário como nos ficheiros JSON.
 
 ## 3. Modelo de Simulação
 
@@ -42,6 +43,15 @@ Cada amostra que chega é classificada como **urgente** (prioridade 1) ou de **r
 
 É uma versão simplificada, com dois níveis, da ideia da triagem de Manchester. Na tabela da interface, as amostras urgentes aparecem destacadas a laranja.
 
+### Degradação de amostras (funcionalidade extra)
+
+Uma amostra biológica não pode esperar indefinidamente. O parâmetro `tempo_max_espera` define o prazo máximo na fila, em minutos, e é 0 por omissão (sem limite).
+
+- Quando uma amostra entra na fila, é agendado na FEL um evento `DEGRADACAO` para o fim do seu prazo.
+- Se a amostra ainda estiver na fila nesse instante, é retirada e contada como **rejeitada por degradação**.
+- Se já tiver começado a ser analisada, o evento é ignorado.
+- Sem `drain_queue`, as amostras que estão na fila no fim do turno contam como "por analisar" e não como rejeitadas.
+
 ### Fluxo de eventos
 
 ```mermaid
@@ -52,13 +62,17 @@ flowchart TD
     C --> D{Tipo de evento}
     D -- CHEGADA --> E{Há uma máquina livre?}
     E -- Sim --> F[Ocupar a máquina e agendar a SAIDA]
-    E -- Não --> G[Colocar a amostra na fila, segundo a prioridade]
+    E -- Não --> G[Colocar a amostra na fila e agendar a DEGRADACAO, se houver prazo]
+    D -- DEGRADACAO --> L{A amostra ainda está na fila?}
+    L -- Sim --> M[Retirar da fila e contar como rejeitada]
+    L -- Não --> B
     D -- SAIDA --> H[Registar a amostra concluída]
     H --> I{Há fila e pode ser atendida?}
     I -- Sim --> J[Retirar a primeira da fila e agendar a sua SAIDA]
     I -- Não --> K[Libertar a máquina]
     F --> B
     G --> B
+    M --> B
     J --> B
     K --> B
 ```
@@ -68,6 +82,7 @@ flowchart TD
 - **Concluídas / Recebidas:** amostras analisadas e amostras que chegaram.
 - **Concluídas no Turno:** amostras cuja análise terminou antes do fim do turno.
 - **Por Analisar:** amostras que ficaram na fila no fim (só sem `drain_queue`).
+- **Rejeitadas:** amostras retiradas da fila por terem ultrapassado o prazo de degradação.
 - **Espera Média (Wq), Espera Máxima e Sem Espera:** tempo na fila e percentagem de amostras atendidas de imediato.
 - **Espera Urgentes e Espera Rotina:** tempo médio na fila de cada prioridade.
 - **Turnaround (W):** tempo médio total no laboratório (espera + análise).
@@ -78,12 +93,12 @@ Os tempos de espera e o turnaround só contam as amostras analisadas.
 
 ## 5. Gráficos
 
-O botão **Ver Gráficos** mostra os 4 gráficos dentro da janela principal:
+O botão **Ver Gráficos** mostra os 4 gráficos dentro da janela principal e o botão **Guardar Gráficos** exporta-os para um ficheiro PNG ou PDF:
 
 1. **Evolução da Fila de Espera**, com a fila média (Lq).
 2. **Taxa de Ocupação por Analisador**, com a ocupação média (rho).
 3. **Distribuição dos Tempos de Espera**, com a espera média (Wq). Quando há urgentes, aparecem numa cor diferente.
-4. **Análise de Gargalos (Wq vs. λ)**, com λ entre 10 e 60 amostras/hora e a capacidade máxima do laboratório. Cada ponto é a média de 10 simulações.
+4. **Análise de Gargalos (Wq vs. λ)**, com λ entre 10 e 60 amostras/hora e a capacidade máxima do laboratório. Cada ponto é a média de 10 simulações. Este estudo ignora o prazo de degradação, porque as amostras rejeitadas não entram na média e a espera pareceria descer com o laboratório sobrecarregado.
 
 ## 6. Análise de Cenários (λ = 20 amostras/h, turno de 480 min)
 
@@ -129,6 +144,41 @@ Com 2 máquinas, comparou-se a fila FIFO simples com um cenário em que 20% das 
 
 As urgentes esperam cerca de 3 minutos, mesmo com o laboratório saturado. Em troca, a espera da rotina sobe cerca de 18 minutos. A espera média global e as amostras concluídas no turno quase não mudam: a triagem não aumenta a capacidade do laboratório, apenas altera quem espera. As pequenas diferenças nestes valores devem-se à aleatoriedade das simulações.
 
+### Efeito da degradação
+
+Ainda com 2 máquinas, aplicou-se um prazo máximo de 90 minutos na fila (média de 200 simulações):
+
+| Métrica | Sem prazo | Prazo de 90 min | Prazo de 90 min e 20% de urgentes |
+|---|---|---|---|
+| Amostras recebidas | 160.26 | 159.12 | 159.52 |
+| Amostras concluídas (total) | 160.26 | 139.53 | 137.67 |
+| Rejeitadas por degradação | 0.00 | 19.59 | 21.85 |
+| Espera média Wq (min) | 83.97 | 55.99 | 46.49 |
+| Espera média das urgentes (min) | — | — | 3.31 |
+| Concluídas dentro do turno | 117.14 | 117.02 | 116.86 |
+
+Com o prazo, perdem-se cerca de 20 amostras por turno (12%), que teriam de ser colhidas de novo. A espera média desce, mas isso não é uma melhoria: as amostras que mais esperaram foram rejeitadas e deixaram de contar para a média. A triagem mantém a espera das urgentes perto dos 3 minutos, mas não evita as rejeições.
+
+### Soluções para eliminar o gargalo
+
+Partindo do laboratório com 2 máquinas, compararam-se três formas de aumentar a capacidade (λ = 20 amostras/h, média de 200 simulações). As máquinas rápidas demoram metade do tempo: 4 minutos em média, com desvio-padrão de 1 minuto.
+
+| Métrica | 2 normais | 3 normais | 4 normais | 2 rápidas |
+|---|---|---|---|---|
+| Capacidade (amostras/h) | 15 | 22.5 | 30 | 30 |
+| Espera média Wq (min) | 83.97 | 7.17 | 1.20 | 1.66 |
+| Espera máxima (min) | 169.92 | 24.66 | 9.51 | 10.09 |
+| Turnaround médio W (min) | 91.98 | 15.14 | 9.20 | 5.66 |
+| Concluídas dentro do turno | 117.14 | 154.57 | 156.94 | 157.94 |
+| Ocupação média rho | 98.48% | 86.04% | 65.77% | 66.12% |
+
+- **Acrescentar uma máquina (3 normais)** elimina o gargalo: a capacidade passa a ser superior à procura e a espera média cai de 84 para 7 minutos. No entanto, a ocupação de 86% deixa pouca margem para picos de procura.
+- **Trocar 3 máquinas normais por 2 rápidas** reduz a espera média de 7.2 para 1.7 minutos e o turnaround de 15.1 para 5.7 minutos, com menos equipamentos.
+- **4 normais ou 2 rápidas** têm a mesma capacidade e esperas parecidas. As rápidas entregam os resultados mais cedo, porque cada análise demora menos; em contrapartida, se uma avariar, perde-se metade da capacidade, em vez de um quarto.
+- **A triagem e o prazo de degradação não eliminam o gargalo**, porque não aumentam a capacidade.
+
+Para esta procura, a troca por 2 máquinas rápidas é a melhor solução em tempo de resposta. Se não for possível, a terceira máquina normal já resolve o essencial. O modelo não considera custos nem avarias, que teriam de ser pesados na decisão real.
+
 ## 7. Conclusão
 
-Este projeto permitiu aplicar conceitos de Simulação de Eventos Discretos, modularização de código, persistência de dados em JSON e construção de interfaces gráficas em Python. Os resultados mostram como o número de analisadores influencia diretamente os tempos de espera e a capacidade de resposta de um laboratório clínico, e que a triagem protege as amostras urgentes, mas não resolve a falta de capacidade.
+Este projeto permitiu aplicar conceitos de Simulação de Eventos Discretos, modularização de código, persistência de dados em JSON e construção de interfaces gráficas em Python. Os resultados mostram como o número de analisadores influencia diretamente os tempos de espera e a capacidade de resposta de um laboratório clínico, e que a triagem protege as amostras urgentes, mas não resolve a falta de capacidade. Para eliminar o gargalo é preciso aumentar a capacidade acima da procura, com mais analisadores ou com analisadores mais rápidos.

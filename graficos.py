@@ -1,4 +1,5 @@
 import matplotlib
+from matplotlib.axes import Axes
 from matplotlib.figure import Figure
 from motor_simulacao import media_de_simulacoes, URGENTE, ROTINA
 
@@ -7,7 +8,7 @@ REPETICOES_GARGALO = 10
 # Letra mais pequena para os 4 gráficos caberem na janela
 matplotlib.rcParams.update({"font.size": 8, "axes.titlesize": 9})
 
-def grafico_evolucao_fila(eixo, resultados):
+def grafico_evolucao_fila(eixo: Axes, resultados: dict) -> None:
     """Gráfico 1: Evolução do tamanho da fila ao longo do tempo."""
     historico = resultados["historico_fila"]
     tempos = [ponto[0] for ponto in historico]
@@ -22,7 +23,7 @@ def grafico_evolucao_fila(eixo, resultados):
     eixo.grid(True, linestyle="--", alpha=0.5)
     eixo.legend()
 
-def grafico_ocupacao_maquinas(eixo, resultados):
+def grafico_ocupacao_maquinas(eixo: Axes, resultados: dict) -> None:
     """Gráfico 2: Percentagem de ocupação de cada analisador."""
     ocupacao = resultados["ocupacao_por_maquina"]
     # Só o número da máquina, para os nomes não se sobreporem
@@ -43,7 +44,7 @@ def grafico_ocupacao_maquinas(eixo, resultados):
             eixo.text(barra.get_x() + barra.get_width() / 2, val / 2,
                       f"{val:.1f}%", ha="center", va="center", color="white", fontweight="bold")
 
-def grafico_histograma_espera(eixo, resultados):
+def grafico_histograma_espera(eixo: Axes, resultados: dict) -> None:
     """Gráfico 3: Distribuição dos tempos de espera (Wq) das amostras."""
     amostras = resultados["log_amostras"]
     rotina = [a["tempo_espera"] for a in amostras if a["prioridade"] == ROTINA]
@@ -63,10 +64,12 @@ def grafico_histograma_espera(eixo, resultados):
     eixo.grid(axis="y", linestyle="--", alpha=0.5)
     eixo.legend()
 
-def grafico_gargalos_lambda(eixo, config_base):
+def grafico_gargalos_lambda(eixo: Axes, config_base: dict) -> None:
     """
     Gráfico 4: Análise de gargalos variando lambda de 10 a 60 amostras/h.
     Cada ponto é a média de várias simulações.
+    O prazo de degradação é ignorado: as amostras rejeitadas não entram na média
+    e a espera pareceria descer quando o laboratório está sobrecarregado.
     """
     taxas_lambda = list(range(10, 65, 5))
     esperas_medias = []
@@ -74,6 +77,7 @@ def grafico_gargalos_lambda(eixo, config_base):
     for taxa in taxas_lambda:
         cfg_teste = config_base.copy()
         cfg_teste["lambda_rate"] = float(taxa)
+        cfg_teste["tempo_max_espera"] = 0.0
         medias = media_de_simulacoes(cfg_teste, REPETICOES_GARGALO)
         esperas_medias.append(medias["wq_medio"])
 
@@ -85,12 +89,15 @@ def grafico_gargalos_lambda(eixo, config_base):
         eixo.axvline(capacidade, color="#10375c", linestyle=":",
                      label=f"Capacidade máxima = {capacidade:.0f}/h")
         eixo.legend()
-    eixo.set_title("Análise de Gargalos: Wq vs. λ")
+    titulo = "Análise de Gargalos: Wq vs. λ"
+    if config_base.get("tempo_max_espera", 0.0) > 0:
+        titulo += " (sem prazo na fila)"
+    eixo.set_title(titulo)
     eixo.set_xlabel("Taxa de chegada λ (amostras/hora)")
     eixo.set_ylabel("Espera média Wq (min)")
     eixo.grid(True, linestyle="--", alpha=0.5)
 
-def criar_figura_graficos(resultados, config):
+def criar_figura_graficos(resultados: dict, config: dict) -> Figure:
     """Cria uma única figura com os 4 gráficos de análise."""
     figura = Figure(figsize=(9.5, 3.5), dpi=100, layout="constrained")
     eixos = figura.subplots(2, 2)
